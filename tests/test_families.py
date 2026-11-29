@@ -172,7 +172,8 @@ def test_geps_file_names_and_member_assembly(monkeypatch):
     def fake_decode(msgs, domain, windows=None):
         var = seen[-1].split("CMC_geps-raw_")[1].split("_latlon")[0]
         key = {"TMP_ISBL_1000": "T1000", "TMP_ISBL_0850": "T850", "RH_ISBL_1000": "RH1000", "RH_ISBL_0850": "RH850",
-               "TMP_TGL_2m": "T2", "RH_TGL_2m": "RH2", "PRES_SFC_0": "PS", "APCP_SFC_0": "APCP"}[var]
+               "TMP_TGL_2m": "T2", "RH_TGL_2m": "RH2", "PRES_SFC_0": "PS", "APCP_SFC_0": "APCP",
+               "UGRD_TGL_10m": "U10", "VGRD_TGL_10m": "V10"}[var]
         n_members = 2 if key == "PS" else 3                                    # one file is short a member
         return {key: {n: np.full((NY, NX), float(n + 1), np.float32) for n in range(n_members)}}, ((0, 24) if key == "APCP" else None)
 
@@ -181,6 +182,8 @@ def test_geps_file_names_and_member_assembly(monkeypatch):
     assert win == (0, 24) and used == {"geps": "msc"} and len(seen) == len(specs)
     assert sorted(out) == [0, 1]                                               # only members that have every field
     assert float(out[1]["T850"][0, 0]) == 2.0
+    assert float(out[1]["W10"][0, 0]) == pytest.approx(float(np.hypot(2.0, 2.0)))                 # 10 m wind speed from the two components
+    assert "U10" not in out[1] and "V10" not in out[1]
 
 
 # ------------------------------------------------------------------ accumulation that starts at hour 0

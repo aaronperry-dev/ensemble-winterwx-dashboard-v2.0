@@ -46,3 +46,12 @@ test('stations.json is a clean New England list', () => {
   }
   for (const id of ['BOS', 'PWM', 'BGR', 'BTV', 'PVD', 'BDL', 'MHT', 'CAR']) assert.ok(l.some((s) => s.id === id), id);
 });
+
+test('real-feel products print whole degrees like the other temperature maps', () => {
+  for (const product of ['hi', 'wc', 'wbgt']) {
+    assert.equal(S.format({ product, v: 104.6 }), '105');
+    assert.equal(S.format({ product, v: -18.4 }), '-18');
+    assert.equal(S.format({ product, v: -0.2 }), '0');
+    assert.equal(S.format({ product, prob: true, v: 37.5 }), '38%');
+  }
+});
