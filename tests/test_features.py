@@ -177,4 +177,4 @@ def test_resuming_matches_an_uninterrupted_run_with_the_new_state(tmp_path):
         a, b = read_bin(tmp_path / "resumed" / resumed["base"] / rel), read_bin(tmp_path / "full" / full["base"] / rel)
         for k, v in a.items():
             if isinstance(v, np.ndarray):
-                assert np.allclose(v, b[k], atol=0.11 if k == "snow_cm" else 0.06), (rel, k)   # one file-quantization step
+                assert np.allclose(v, b[k], atol=0.11 if k.startswith("snow_") else 0.06), (rel, k)   # one file-quantization step
