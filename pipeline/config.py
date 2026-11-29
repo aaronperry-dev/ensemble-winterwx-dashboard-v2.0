@@ -91,6 +91,8 @@ PL_MAX_T2_C = 3.0      # ice pellets survive to the surface only in cold air (RA
 # Only complete windows are published (two 6-hour blocks each), so a run's first or last half-covered window is left out.
 TEMP_BLOCK_H = 6
 TEMP_WINDOWS_UTC = {"tmax": (12, 24), "tmin": (0, 12)}     # product -> (first hour, hour after the last) of the UTC day
+RF_WINDOWS_UTC = {"hi": (12, 24), "wbgt": (12, 24), "wc": (0, 12)}   # real-feel products: both end hours count (see realfeel.py)
+RF_START_SLACK_H = 3         # a real-feel window counts as covered when the run's first output hour in it is within this many hours of its start (the run's own hour 0 is never processed)
 TEMP_C_PER_COUNT = 0.05      # uint16 counts: deg C = TEMP_C_OFFSET + count * TEMP_C_PER_COUNT  (0 = no data)
 TEMP_C_OFFSET = -100.0
 

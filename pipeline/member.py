@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import config as C
-from . import tempext
+from . import realfeel, tempext
 from .bourgouin import classify_profiles
 from .grib import decode_messages
 from .http import SourceError
@@ -12,11 +12,11 @@ from .sources import SourceChain, Target, required_fields
 
 
 def fetch_fields(chain: SourceChain, date: str, cycle: str, member: str, fhr: int,
-                 levels=C.PLEVELS, domain: C.Domain | None = None, allow_origin: bool = True, extremes: bool = False):
+                 levels=C.PLEVELS, domain: C.Domain | None = None, allow_origin: bool = True, extremes: bool = False, wind: bool = False):
     """Download + decode all required fields. Returns (fields, apcp_window, {a|b: source}).
     With `extremes`, `fields` may also hold TMAX / TMIN (2 m window extremes) and TWIN, their (start, end) hours."""
     domain = domain or C.Domain()
-    specs = required_fields(levels, extremes)
+    specs = required_fields(levels, extremes, wind)
     fields: dict[str, np.ndarray] = {}
     wins: dict = {}
     window, used = None, {}
@@ -30,6 +30,7 @@ def fetch_fields(chain: SourceChain, date: str, cycle: str, member: str, fhr: in
         used[kind] = src
         window = win or window
     tempext.attach(fields, fields, wins)
+    realfeel.attach_wind(fields)                       # U10 / V10 -> W10 (when both are there)
     for k in ("TMAX", "TMIN"):
         if k in fields and tempext.TWIN not in fields:
             del fields[k]                                  # a lone or mismatched extreme is of no use

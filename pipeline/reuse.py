@@ -24,7 +24,7 @@ log = logging.getLogger("gefs.reuse")
 ROOT = Path(__file__).resolve().parent
 # Files whose contents change the numbers we publish.  Transport code (sources, http, ratelimit) and site assembly do not.
 REV_FILES = ("bourgouin.py", "config.py", "encode.py", "families.py", "geps.py", "grib.py", "ifs.py", "member.py", "products.py", "run.py",
-             "tempext.py")
+             "tempext.py", "realfeel.py")
 
 
 def code_rev() -> str:
@@ -136,7 +136,7 @@ def load_prior(base_url: str, run_dir: Path, cyc, members: list[str], domain: C.
                 and pull(st["ptype"]) and _check_file(run_dir / st["ptype"], encode.KIND_PTYPE, st["fhr"], nmem))
 
     temps = man.get("temps") or {}
-    tdays = [d for k in ("tmax", "tmin") for d in temps.get(k, []) if d.get("file")]
+    tdays = [d for k in ("tmax", "tmin", "hi", "wc", "wbgt") for d in temps.get(k, []) if d.get("file")]
 
     def fetch_day(d: dict) -> bool:                                 # daily extremes: the running maximum / minimum of each window
         return pull(d["file"]) and _check_file(run_dir / d["file"], encode.KIND_TEMP, int(d["index"]), len(members))
@@ -160,11 +160,13 @@ def load_prior(base_url: str, run_dir: Path, cyc, members: list[str], domain: C.
             "complete": len(steps) == len(fhrs), "temps": temps}
 
 
-def seed(prior: dict, run_dir: Path, acc, cum_x: dict, carry: dict | None = None, keep_hours: int = 24, temps=None) -> None:
+def seed(prior: dict, run_dir: Path, acc, cum_x: dict, carry: dict | None = None, keep_hours: int = 24, temps=None, rf=None) -> None:
     """Restore the running accumulators from published files so the next hour can be added to them."""
     last = prior["steps"][-1]["fhr"]
     if temps is not None:
         temps.restore(prior.get("temps") or {}, run_dir, last)
+    if rf is not None:
+        rf.restore(prior.get("temps") or {}, run_dir, last)
     for st in prior["steps"]:
         if st["fhr"] >= last - keep_hours:                        # same horizon finalize_step keeps in memory
             acc.cum[st["fhr"]] = encode.read_bin(run_dir / st["cum"])["qpf_mm"].copy()

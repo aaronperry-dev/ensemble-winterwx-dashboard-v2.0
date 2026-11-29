@@ -14,7 +14,7 @@ import threading
 import numpy as np
 
 from . import config as C
-from . import tempext
+from . import realfeel, tempext
 from .bourgouin import es_water
 from .grib import decode_messages
 from .http import HttpClient, NotAvailable, SourceError
@@ -23,7 +23,8 @@ from .idx import split_grib_messages
 log = logging.getLogger("gefs.ifs")
 
 SURFACE_PARAMS = ("2t", "2d", "sp", "tp",
-                  "mx2t3", "mn2t3", "mx2t6", "mn2t6")     # the last four: maximum / minimum 2 m temperature over the last 3 h (to F144) or 6 h (after)
+                  "mx2t3", "mn2t3", "mx2t6", "mn2t6",     # these four: maximum / minimum 2 m temperature over the last 3 h (to F144) or 6 h (after)
+                  "10u", "10v")                            # 10 m wind components (wind chill)
 
 
 def _stem(date: str, cycle: str, step: int) -> str:
@@ -110,6 +111,7 @@ def to_fields(arrs: dict[str, np.ndarray], window, levels) -> dict[str, np.ndarr
     if miss:
         raise SourceError(f"decoded IFS GRIB is missing {miss}")
     out = {k: arrs[k] for k in need if k not in ("TD2", "APCP")}
+    realfeel.attach_wind(out, arrs)                                      # 10 m wind speed, when both components came
     for l in levels:
         out[f"RH{l}"] = np.clip(out[f"RH{l}"], 0.0, 100.0)
     t_c, td_c = arrs["T2"] - 273.15, np.minimum(arrs["TD2"] - 273.15, arrs["T2"] - 273.15)

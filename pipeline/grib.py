@@ -35,6 +35,8 @@ def identify(msg) -> tuple[str, tuple[int, int] | None] | None:
             if step_type in ("max", "min"):
                 return ("TMAX" if step_type == "max" else "TMIN"), (int(msg["startStep"]), int(msg["endStep"]))
             return "T2", None
+    elif (cat, num) in ((2, 2), (2, 3)) and tol == "heightAboveGround" and lev == 10:    # 10 m wind components (all three sources)
+        return "U10" if num == 2 else "V10", None
     elif (cat, num) == (0, 6) and tol == "heightAboveGround" and lev == 2:    # 2 m dew point (ECMWF sends this, not RH)
         return "TD2", None
     elif (cat, num) == (1, 1):        # relative humidity

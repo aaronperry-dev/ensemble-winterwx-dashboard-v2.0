@@ -55,7 +55,7 @@ class FieldSpec:
     optional: bool = False   # may be absent from a file: skip it instead of failing the member
 
 
-def required_fields(levels=C.PLEVELS, extremes: bool = False) -> list[FieldSpec]:
+def required_fields(levels=C.PLEVELS, extremes: bool = False, wind: bool = False) -> list[FieldSpec]:
     """Fields to fetch for one member and hour.  `extremes` adds the 2 m maximum / minimum temperature over the window ending
     at this hour (optional: a member without them just has no daily extremes for that block)."""
     specs = [
@@ -68,6 +68,8 @@ def required_fields(levels=C.PLEVELS, extremes: bool = False) -> list[FieldSpec]
     ]
     if extremes:
         specs += [FieldSpec("a", "TMAX", "2 m above ground", "TMAX", True), FieldSpec("a", "TMIN", "2 m above ground", "TMIN", True)]
+    if wind:                                  # 10 m wind (wind chill); optional, a member without it just has no wind chill for that hour
+        specs += [FieldSpec("a", "UGRD", "10 m above ground", "U10", True), FieldSpec("a", "VGRD", "10 m above ground", "V10", True)]
     for lev in levels:
         f = "a" if lev in C.LEVELS_A else "b"
         specs.append(FieldSpec(f, "TMP", f"{lev} mb", f"T{lev}"))
