@@ -202,8 +202,24 @@ Two extra products, **Daily MaxT** and **Daily MinT**, are published for every m
 * **Windows (UTC, labelled by the date they start on).** MaxT = 12Z to 00Z (7 am to 7 pm EST); MinT = 00Z to 12Z (7 pm to 7 am EST). They are set in `pipeline/config.py` (`TEMP_WINDOWS_UTC`). The viewer shows each window in the viewer's own time zone as well as in UTC.
 * **True extremes, not snapshots.** Each model writes the highest and lowest 2 m temperature over its output interval, and the pipeline takes the max / min of those: GEFS `TMAX`/`TMIN` (6-hour windows; 3-hour windows at odd hours are ignored), IFS ENS `mx2t3`/`mn2t3` (3-hour, to F144) then `mx2t6`/`mn2t6` (6-hour), GEPS `TMAX`/`TMIN_TGL_2m` (6-hour, at the 6-hourly files only). A 12-hour window is two 6-hour blocks (four 3-hour IFS intervals pair up into two blocks); a window is published only when both blocks are in, so the first and last half-days of a run are omitted. IFS stores 2 m temperature and its window extremes under the same GRIB parameter codes, separated only by `stepType`; `grib.identify` tells them apart.
 * **Missing data.** The extremes are optional. A member or file that is missing is left out of that window only (each window has its own member mask, shown in the viewer's warning line), a model with no extremes publishes none, and GEPS extremes that are not on the server never stall the run. Interrupted runs resume at the next 6-hour boundary with the running maxima and minima restored from the published window files.
-* **Viewer.** Pick *Daily MaxT* or *Daily MinT*. The slider, ◀ ▶ and play step through days instead of forecast hours; the period selector is not used. All the statistics (min, percentiles, mean, max), a single member, and the chance of being at or below / at or above a threshold are available (MaxT: ≤20, ≤32, ≥50, ≥70, ≥90, ≥100 °F; MinT: ≤−10, ≤0, ≤20, ≤32, ≥60, ≥70 °F); PMM/LPMM are for precipitation and are not offered. The blend pools the members of the models that all have that window, weighted as for the other products. Temperatures are in °F to tenths. The URL keeps `p=tmax|tmin` and `d=YYYYMMDD`.
+* **Viewer.** Pick *Daily MaxT* or *Daily MinT*. The slider, ◀ ▶ and play step through days instead of forecast hours; the period selector is not used. All the statistics (min, percentiles, mean, max), a single member, and the chance of being at or below / at or above a threshold are available (MaxT: ≤0, ≤20, ≤32, ≥40 … ≥100 °F in steps of 10 plus ≥95; MinT: ≤−20, ≤−10, ≤0, ≤10, ≤20, ≤32, ≥50, ≥60, ≥65, ≥70, ≥75 °F; the hover tooltip shows a short subset, the Probability menu the full list, both in `tempdays.js`); PMM/LPMM are for precipitation and are not offered. The blend pools the members of the models that all have that window, weighted as for the other products. Temperatures are in °F to tenths. The URL keeps `p=tmax|tmin` and `d=YYYYMMDD`.
 * **Colors.** The classes (5 °F, from below −40 to 100 +) follow the WPC maximum / minimum temperature legend; the chance-of maps use blue ramps for cold thresholds and orange/red ramps for warm ones. `tempdays.js` holds the ramp, windows and day-matching logic and is tested with `node --test tests/tempdays.test.js`.
+
+## Heat index, wind chill and WBGT
+
+Three more temperature-type products use the same day slider, statistics, blend, station labels and URL (`p=hi|wc|wbgt`), each with its own chance-of thresholds in the Probability menu.
+
+| Product | Window (UTC) | Kept per member | Inputs | Thresholds (°F) |
+|---|---|---|---|---|
+| Heat index | 12Z–00Z | highest | 2 m T, 2 m RH | ≥80, 85, 90, 95, 100, 103, 105, 110, 115, 125 |
+| Wind chill | 00Z–12Z | lowest | 2 m T, 10 m wind | ≤32, 20, 10, 0, −10, −15, −20, −25, −30, −35 |
+| WBGT | 12Z–00Z | highest | 2 m T, 2 m RH | ≥65, 70, 75, 78, 82, 85, 88, 90 |
+
+* **Snapshots, not true extremes.** No model publishes extremes of these, so `pipeline/realfeel.py` computes the value from the instantaneous fields at every output hour in the window (both ends included: 3-hourly for GEFS and GEPS, 3-hourly to F144 then 6-hourly for IFS) and keeps the highest / lowest. The peak between two output hours can be missed, so heat index and WBGT run slightly low and wind chill slightly high. A window is published when the run covers both ends of it (the first output hour may be one step late, because the run's own hour 0 is not processed); the entry carries `full`, which the viewer requires.
+* **Formulas.** Heat index: NWS Rothfusz regression with the low-humidity and high-humidity adjustments; below about 80 °F it is the air temperature. Wind chill: NWS formula, air temperature at or above 50 °F or in winds of 3 mph or less. WBGT: the simplified shade approximation `0.567·T + 0.393·e + 3.94` (°C, e = vapor pressure in hPa from T and RH), which leaves out sun and wind, so it is a guide, not a flag-condition reading. Dew point or relative humidity is taken as published (GEFS `RH`, IFS `2d` converted, GEPS `RH`).
+* **Wind** is fetched as 10 m `UGRD`/`VGRD` (GEFS, GEPS) or `10u`/`10v` (IFS), combined into a speed, and is optional everywhere: a member missing wind at an hour is left out of that wind-chill window only, and heat index / WBGT are unaffected (and the other way round for humidity). A model with none of the inputs publishes none of the products.
+* **Reuse.** `realfeel.py` is in the code revision hash, so the first run after this change rebuilds everything; after that, resumed runs restore the running extremes from the published `hi`, `wc` and `wbgt` files like MaxT / MinT.
+* **Colors.** All five temperature products share the WPC 5 °F legend.
 
 ## Layout
 
@@ -212,6 +228,7 @@ pipeline/        data pipeline (python -m pipeline.run --family gefs|ifs|geps, p
                  families.py (the three models), ifs.py and geps.py (their fetchers), run.py (shared orchestration)
 tests/           pytest suite, no network needed
 index.html style.css viewer.js basemap.js wxlayer.js colors.js tempdays.js stations.js stations.json ensstats.js statworker.js   viewer
+                 (pipeline/realfeel.py: heat index, wind chill and WBGT)
 basemap_*.json   boundaries and labels (build_basemap.py regenerates them)
 maplibre-gl.*    vendored MapLibre
 .github/workflows/gefs.yml

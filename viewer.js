@@ -326,7 +326,7 @@ function prefetch() {
   const gen = ++pfGen, nav = navigator.connection || {};
   if (nav.saveData || /(^|-)2g$/.test(nav.effectiveType || '')) return;
   if (tempMode()) {                                   // neighbouring days (travel direction first), then the same day of the other temperature product
-    const turls = [], days = S.tdays[S.product], i0 = dayPos(), other = S.tdays[S.product === 'tmax' ? 'tmin' : 'tmax'];
+    const turls = [], days = S.tdays[S.product], i0 = dayPos(), other = S.tdays[{ tmax: 'tmin', tmin: 'tmax', hi: 'wc', wc: 'hi' }[S.product]];
     [1, 2, -1].map((d) => d * dir).forEach((d) => { const e = days[i0 + d]; if (e) e.entries.forEach((en, j) => turls.push(S.src[j].base + en.file)); });
     const o = other && other.find((x) => x.date === S.day); if (o) o.entries.forEach((en, j) => turls.push(S.src[j].base + en.file));
     return drain(gen, turls);
@@ -405,7 +405,7 @@ function updateTempTitle() {
   $('#t-init').textContent = `${famTitle()} \u00b7 ${initTxt()} run \u00b7 ${n} members${S.src.length > 1 ? (S.wmode === 'model' ? ' \u00b7 models weighted equally' : ' \u00b7 members weighted equally') : ''}`;
   updateWarn();
   $('#fh').textContent = new Date(`${S.day}T12:00:00Z`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-  $('#fh-time').textContent = `${S.product === 'tmax' ? 'MaxT' : 'MinT'} ${hh(A)}\u2013${hh(B)}`;
+  $('#fh-time').textContent = `${TempDays.SHORT[S.product]} ${hh(A)}\u2013${hh(B)}`;
   $('#fh-utc').textContent = `${short(A)} \u2192 ${short(B)}`;
   $('#slider').value = dayPos();
 }
@@ -580,10 +580,10 @@ function tempTip(ll, cur) {
   EnsStats.PCTS.forEach((p) => { val[`p${p}`] = wp(p / 100); });
   const nm2 = (k) => (k === 'mean' ? 'Mean' : k === 'min' ? 'Min' : k === 'max' ? 'Max' : k.toUpperCase());
   const ord = EnsStats.TIP_ORDER, half = ord.length / 2, fi = famInfo(win.members, vals, kind);
-  let h = `<div class="tip-t">${TempDays.NAMES[kind]} \u00b7 ${$('#fh').textContent} ${$('#fh-time').textContent.split(' ')[1]}</div><div class="tip-grid">`;
+  let h = `<div class="tip-t">${TempDays.NAMES[kind]} \u00b7 ${$('#fh').textContent} ${$('#fh-time').textContent.split(' ').pop()}</div><div class="tip-grid">`;
   for (let r = 0; r < half; r++) h += `<span>${nm2(ord[r])}</span><b>${f(val[ord[r]])}</b><span>${nm2(ord[r + half])}</span><b>${f(val[ord[r + half]])}</b>`;
   h += `</div>${fi.line}<div class="tip-s">Chance of</div><div class="tip-p">`;
-  TempDays.PROB[kind].forEach((pr) => {
+  TempDays.TIP[kind].forEach((pr) => {
     let k = 0; vals.forEach((v, m) => { if (pr[0] === 'le' ? v <= pr[1] : v >= pr[1]) k += wt ? wt[m] : 1; });
     const p = Math.round((100 * k) / wsum);
     h += `<span>${TempDays.probLabel(pr)}</span><i><u style="width:${p}%"></u></i><b>${p}%</b>`;
@@ -743,7 +743,8 @@ function syncControls() {
   renderProducts();
   const help = { pmm: 'Ensemble-mean pattern with amplitudes re-assigned from all members pooled over the whole map, so peaks are not smoothed away.',
     lpmm: `Same matching done separately inside a \u00b1${lpmmMi()}-mile neighborhood around each point: keeps local detail and avoids mixing different weather regimes.` }[S.stat];
-  $('#stat-help').textContent = help || ''; $('#stat-help').hidden = !help;
+  const note = help || (tempMode() ? TempDays.NOTES[S.product] : '');                  // the real-feel products say how they are built
+  $('#stat-help').textContent = note || ''; $('#stat-help').hidden = !note;
   document.querySelectorAll('#product button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.product));
   document.querySelectorAll('#period button').forEach((b) => { b.classList.toggle('on', !tempMode() && String(b.dataset.v) === String(S.period)); b.disabled = tempMode() || (S.product === 'ptype' && b.dataset.v !== 'step'); });
   $('#period-note').hidden = S.product !== 'ptype' && !tempMode(); $('#period-note').textContent = tempMode() ? '(not used: one value per day)' : '(type is per output step)';
@@ -751,7 +752,7 @@ function syncControls() {
 }
 
 function renderProducts() {
-  const have = new Set(S.products), el = $('#product'), html = [['qpf', 'QPF'], ['snow', 'Snowfall'], ['zr', 'Freezing rain'], ['pl', 'Sleet'], ['ptype', 'Precip type'], ['tmax', 'Daily MaxT'], ['tmin', 'Daily MinT']].filter(([v]) => have.has(v)).map(([v, t]) => `<button data-v="${v}">${t}</button>`).join('');
+  const have = new Set(S.products), el = $('#product'), html = [['qpf', 'QPF'], ['snow', 'Snowfall'], ['zr', 'Freezing rain'], ['pl', 'Sleet'], ['ptype', 'Precip type'], ...TempDays.PRODUCTS.map((p) => [p, TempDays.BUTTONS[p]])].filter(([v]) => have.has(v)).map(([v, t]) => `<button data-v="${v}">${t}</button>`).join('');
   if (el.dataset.have !== html) { el.innerHTML = html; el.dataset.have = html; }
 }
 
@@ -828,7 +829,7 @@ async function boot() {
   if (hs.w === 'member') S.wmode = 'member';
   const first = [hs.m, 'blend', ...FAM_KEYS].find((f) => f && setFamily(f, true));           // the requested view, else the best one that has data
   const want = +hs.f || 24; S.idx = nearestIdx(want);
-  S.product = ['qpf', 'snow', 'zr', 'pl', 'ptype', 'tmax', 'tmin'].includes(hs.p) && S.products.includes(hs.p) ? hs.p : 'qpf';
+  S.product = ['qpf', 'snow', 'zr', 'pl', 'ptype', ...TempDays.PRODUCTS].includes(hs.p) && S.products.includes(hs.p) ? hs.p : 'qpf';
   if (/^\d{8}$/.test(hs.d || '')) S.day = `${hs.d.slice(0, 4)}-${hs.d.slice(4, 6)}-${hs.d.slice(6)}`;
   fixDay();
   S.period = S.product === 'ptype' ? 'step' : hs.per === 'step' ? 'step' : [6, 12, 24, 48].includes(+hs.per) ? +hs.per : 24;
