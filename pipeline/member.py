@@ -43,17 +43,21 @@ def fetch_fields(chain: SourceChain, date: str, cycle: str, member: str, fhr: in
 
 
 def compute_member_step(fields: dict[str, np.ndarray], levels=C.PLEVELS, slr_mode: str = C.SLR_MODE,
-                        slr_min: float = C.SLR_MIN, slr_max: float = C.SLR_MAX):
-    """Pure compute step (no I/O) -> (probs uint8 (4,ny,nx), slr float32 (ny,nx))."""
+                        slr_min: float = C.SLR_MIN, slr_max: float = C.SLR_MAX, alt: bool = False):
+    """Pure compute step (no I/O) -> (probs uint8 (4,ny,nx), slr float32 (ny,nx)); with `alt`, also {"kakq": ratio, "cobb": ratio}.
+
+    The KAKQ ratio is NaN where 850 hPa is below ground; the caller falls back to the Kuchera ratio there."""
     t_lev = np.stack([fields[f"T{l}"] for l in levels])
     rh_lev = np.stack([fields[f"RH{l}"] for l in levels])
-    probs, slr, _ = classify_profiles(
+    probs, slr, diag = classify_profiles(
         np.asarray(levels, float),
         np.nan_to_num(t_lev, nan=273.15), np.nan_to_num(rh_lev, nan=50.0),
         np.nan_to_num(fields["T2"], nan=273.15), np.nan_to_num(fields["RH2"], nan=50.0),
         np.nan_to_num(fields["PS"], nan=101325.0),
         slr_mode=slr_mode, slr_min=slr_min, slr_max=slr_max,
     )
+    if alt:
+        return probs, slr, {"kakq": diag["slr_kakq"], "cobb": diag["slr_cobb"]}
     return probs, slr
 
 

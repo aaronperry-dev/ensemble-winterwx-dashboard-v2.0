@@ -72,6 +72,19 @@ MIN_PRECIP_MM = 0.05
 SLR_MODE = os.environ.get("SLR_MODE", "kuchera")
 SLR_MIN, SLR_MAX = 5.0, 30.0
 
+# Further snow-to-liquid ratio methods, each accumulated per member next to the Kuchera snowfall (arrays 5 and 6 of a cumulative file).
+SNOW_METHOD_ARRAYS = {"kakq": 5, "cobb": 6}
+SNOW_METHOD_ARRAYS_KEYS = tuple(f"snow_{k}" for k in SNOW_METHOD_ARRAYS)
+# KAKQ (NWS Wakefield local study): ratio = A * (850-700 hPa thickness in m) + B, clamped.  Coefficients carried over from the earlier
+# winter-weather project; the study's own write-up could not be reached, so treat them as provisional (a unit test pins them).
+KAKQ_A, KAKQ_B = -0.1621, 257.98
+KAKQ_RANGE = (3.0, 40.0)
+# Cobb and Waldstreicher: layer snow ratio by layer-mean temperature (deg C), the 2011 table in the NWS MDL "Snow/Liquid Ratio" write-up.
+COBB_T_C = (-300, -30, -28, -26, -24, -22, -20, -18, -16, -14, -12, -10, -8, -6, -4, -2, 0, 1, 300)
+COBB_LSR = (7.2, 7.2, 6.8, 7, 8.8, 12, 18, 23, 26, 22.5, 17.5, 12, 9.5, 9, 8.5, 7, 3, 0, 0)
+COBB_RHI_MIN = 90.0                 # a layer counts as cloud when RH with respect to ice is at least this (%)
+COBB_RANGE = (3.0, 30.0)
+
 # --------------------------------------------------------------------------- binary quantization
 QPF_MM_PER_COUNT = 0.05   # uint16 cumulative liquid-equivalent  (max 3276 mm)
 SNOW_CM_PER_COUNT = 0.1   # uint16 cumulative snowfall            (max 6553 cm)

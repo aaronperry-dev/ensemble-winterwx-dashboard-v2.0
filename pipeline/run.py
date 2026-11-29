@@ -63,8 +63,9 @@ def init_worker(cfg: dict) -> None:
 
 
 def _member_result(base: dict, fam: families.Family, fields: dict, window, used, slr_mode: str) -> dict:
-    probs, slr = compute_member_step(fields, levels=fam.levels, slr_mode=slr_mode)
+    probs, slr, alt = compute_member_step(fields, levels=fam.levels, slr_mode=slr_mode, alt=True)
     return {**base, "status": "ok", "window": window, "apcp": fields["APCP"], "probs": probs, "slr": slr,
+            "slr_kakq": alt["kakq"], "slr_cobb": alt["cobb"],
             "cpofp": cpofp_from(fields) if fam.uses_cpofp else None, "t2": fields["T2"], "sources": used,
             "tmax": fields.get("TMAX"), "tmin": fields.get("TMIN"), "twin": fields.get(tempext.TWIN),
             "rh2": fields.get("RH2"), "w10": fields.get("W10")}
@@ -216,7 +217,7 @@ def run(args, task_fn=None, executor=None) -> int:
     acc = ApcpAccumulator(len(members), domain.ny, domain.nx)
     temps = tempext.DailyExtremes(cyc, fhrs, len(members), domain.ny, domain.nx)       # daily max / min 2 m temperature
     rf = realfeel.RealFeel(cyc, fhrs, len(members), domain.ny, domain.nx)             # daily heat index / wind chill / WBGT
-    cum_x = {k: np.zeros((len(members), domain.ny, domain.nx), np.float32) for k in ("snow", "zr", "pl", "swe")}
+    cum_x = {k: np.zeros((len(members), domain.ny, domain.nx), np.float32) for k in ("snow", "zr", "pl", "swe", *C.SNOW_METHOD_ARRAYS_KEYS)}
     carry: dict = {"probs": None}            # previous step's type probabilities (for the start-of-step end of the average)
     steps: list[dict] = []
     src_counts: dict[str, int] = {}
@@ -262,7 +263,7 @@ def run(args, task_fn=None, executor=None) -> int:
             "products": ["qpf", "snow", "zr", "pl", "ptype"] + (["tmax", "tmin"] if temps.available() else []) + rf.products(),
             "scales": {"qpf_mm_per_count": C.QPF_MM_PER_COUNT, "snow_cm_per_count": C.SNOW_CM_PER_COUNT,
                        "zr_mm_per_count": C.ZR_MM_PER_COUNT, "pl_mm_per_count": C.PL_MM_PER_COUNT,
-                       "swe_mm_per_count": C.SWE_MM_PER_COUNT},
+                       "swe_mm_per_count": C.SWE_MM_PER_COUNT, "snow_arrays": C.SNOW_METHOD_ARRAYS},
             "slr_mode": args.slr_mode, "min_precip_mm": C.MIN_PRECIP_MM, "code_rev": reuse.code_rev(),
             "reused_hours": len(prior["steps"]) if prior else 0,
             "min_members": pol.min_members, "dropped": dropped,
@@ -372,10 +373,14 @@ def finalize_step(fhr, prev_fhr, members, res, acc, cum_x, run_dir, domain, step
     apcp = np.zeros((M, ny, nx), np.float32)
     probs = np.zeros((4, M, ny, nx), np.uint8)
     slr = np.full((M, ny, nx), 12.0, np.float32)
+    alt_slr = {k: np.full((M, ny, nx), 12.0, np.float32) for k in C.SNOW_METHOD_ARRAYS}
     cpofp = np.full((M, ny, nx), np.nan, np.float32)                      # model % frozen precipitation (NaN = unknown)
     t2c = np.full((M, ny, nx), np.nan, np.float32)                        # 2 m temperature, deg C (NaN = unknown)
     for i, m in zip(idx, present):
         apcp[i], probs[:, i], slr[i] = res[m]["apcp"], res[m]["probs"], res[m]["slr"]
+        for k in alt_slr:                                                 # KAKQ is undefined where 850 hPa is underground: use the Kuchera ratio there
+            r = res[m].get(f"slr_{k}")
+            alt_slr[k][i] = res[m]["slr"] if r is None else np.where(np.isfinite(r), r, res[m]["slr"])
         if res[m].get("cpofp") is not None:
             cpofp[i] = res[m]["cpofp"]
         if res[m].get("t2") is not None:
@@ -391,6 +396,8 @@ def finalize_step(fhr, prev_fhr, members, res, acc, cum_x, run_dir, domain, step
     carry["probs"] = probs.copy()
     snow = snowfall_step_cm(qpf, shares, slr)
     cum_x["snow"] += snow
+    for k in alt_slr:
+        cum_x[f"snow_{k}"] += snowfall_step_cm(qpf, shares, alt_slr[k])
     cum_x["swe"] += qpf * type_shares(shares)[1]                          # snow liquid equivalent: any ratio can be applied later
     by_type = type_qpf_step_mm(qpf, shares)                               # (4, M, ny, nx) mm liquid-equivalent
     cum_x["zr"] += by_type[2]
@@ -401,9 +408,11 @@ def finalize_step(fhr, prev_fhr, members, res, acc, cum_x, run_dir, domain, step
     absent = [i for i in range(M) if i not in idx]
     cum_q = acc.cum[fhr].copy()
     cz, cp, cs, cw = cum_x["zr"].copy(), cum_x["pl"].copy(), cum_x["snow"].copy(), cum_x["swe"].copy()
-    for arr in (cum_q, cz, cp, cs, cw):
+    extra = [cum_x[f"snow_{k}"].copy() for k in C.SNOW_METHOD_ARRAYS]
+    for arr in (cum_q, cz, cp, cs, cw, *extra):
         arr[absent] = 0.0                                                 # keep dropped members' planes empty
-    n = encode.write_cum(run_dir / "cum" / f"f{fhr:03d}.bin.gz", fhr, fhr - prev_fhr, cum_q, cs, domain, cz, cp, mask, swe_cum_mm=cw)
+    n = encode.write_cum(run_dir / "cum" / f"f{fhr:03d}.bin.gz", fhr, fhr - prev_fhr, cum_q, cs, domain, cz, cp, mask, swe_cum_mm=cw,
+                         extra_snow_cm=extra)
     n += encode.write_ptype(run_dir / "ptype" / f"f{fhr:03d}.bin.gz", fhr, fhr - prev_fhr, probs, domain, mask)
     if temps is not None:                                                 # daily maximum / minimum 2 m temperature
         got = {i: (res[m]["tmax"], res[m]["tmin"], tuple(int(v) for v in res[m]["twin"]))

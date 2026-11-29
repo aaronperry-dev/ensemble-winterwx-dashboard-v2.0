@@ -264,6 +264,52 @@ def kuchera_slr(p, tc, mode: str = "kuchera", lo: float = 5.0, hi: float = 30.0)
     return np.clip(slr, lo, hi)
 
 
+def kakq_slr(p, tc, rh, levels_hpa, lo=None, hi=None):
+    """850-700 hPa thickness ratio (NWS Wakefield): A * thickness + B, clamped; NaN where 850 hPa is below ground.
+
+    The thickness comes from the same hypsometric integration of the virtual temperature profile as the type algorithm uses, so no
+    geopotential height fields are needed.  `levels_hpa` is the level list the profile was built from (profile index = level index + 1).
+    """
+    from . import config as C
+    lo = C.KAKQ_RANGE[0] if lo is None else lo
+    hi = C.KAKQ_RANGE[1] if hi is None else hi
+    lev = [float(x) for x in levels_hpa]
+    if 850.0 not in lev or 700.0 not in lev:
+        return np.full(p.shape[1], np.nan)
+    i850, i700 = lev.index(850.0) + 1, lev.index(700.0) + 1
+    z = layer_heights(p, tc, rh)
+    thk = z[i700] - z[i850]
+    above = p[0] > 850.25                                        # surface pressure higher than 850 hPa = 850 hPa is in the air
+    return np.where(above, np.clip(C.KAKQ_A * thk + C.KAKQ_B, lo, hi), np.nan)
+
+
+def cobb_slr(p, tc, rh, lo=None, hi=None):
+    """Cobb and Waldstreicher style ratio WITHOUT the vertical-motion weighting (the fast GEFS / GEPS files carry omega at 850 hPa only).
+
+    Every layer between profile levels gets a ratio from its mean temperature (C.COBB_LSR); layers that are saturated with respect to ice
+    (RHi >= C.COBB_RHI_MIN) count, weighted by their depth, so the answer is the ratio of the cloud that is making snow.  Where no layer is
+    saturated the surface temperature sets the ratio.  Layers under the ground have zero depth and drop out.
+    """
+    from . import config as C
+    lo = C.COBB_RANGE[0] if lo is None else lo
+    hi = C.COBB_RANGE[1] if hi is None else hi
+    z = layer_heights(p, tc, rh)
+    tt, ll = np.asarray(C.COBB_T_C, float), np.asarray(C.COBB_LSR, float)
+    num = np.zeros(p.shape[1])
+    den = np.zeros(p.shape[1])
+    for i in range(1, p.shape[0]):
+        d = z[i] - z[i - 1]
+        tm = 0.5 * (tc[i - 1] + tc[i])
+        rm = 0.5 * (rh[i - 1] + rh[i])
+        rhi = np.where(tm < 0, rm * es_water(tm) / es_ice(np.minimum(tm, 0.0)), rm)
+        sat = (rhi >= C.COBB_RHI_MIN) & (d > 1.0)
+        w = np.where(sat, d, 0.0)
+        num += w * np.interp(tm, tt, ll)
+        den += w
+    surf = np.interp(tc[0], tt, ll)
+    return np.clip(np.where(den > 0, num / np.where(den > 0, den, 1.0), surf), lo, hi)
+
+
 def classify_profiles(levels_hpa, t_lev_k, rh_lev, t2_k, rh2, ps_pa, slr_mode="kuchera",
                       slr_min=5.0, slr_max=30.0):
     """High-level entry point for 2-D fields.
@@ -282,6 +328,8 @@ def classify_profiles(levels_hpa, t_lev_k, rh_lev, t2_k, rh2, ps_pa, slr_mode="k
     slr = kuchera_slr(p, tc, slr_mode, slr_min, slr_max)
     probs = np.rint(out["probs"]).astype(np.uint8).reshape(4, ny, nx)
     diag = {k: v.astype(np.float32).reshape(ny, nx) for k, v in out.items() if k != "probs"}
+    diag["slr_kakq"] = kakq_slr(p, tc, rh, levels_hpa).astype(np.float32).reshape(ny, nx)
+    diag["slr_cobb"] = cobb_slr(p, tc, rh).astype(np.float32).reshape(ny, nx)
     return probs, slr.astype(np.float32).reshape(ny, nx), diag
 
 

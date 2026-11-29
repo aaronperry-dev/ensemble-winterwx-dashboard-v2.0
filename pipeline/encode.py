@@ -82,7 +82,9 @@ def quantize(arr: np.ndarray, per_count: float) -> np.ndarray:
 
 def write_cum(path: Path, fhr: int, step_h: int, qpf_cum_mm: np.ndarray, snow_cum_cm: np.ndarray,
               domain: C.Domain, zr_cum_mm: np.ndarray | None = None, pl_cum_mm: np.ndarray | None = None,
-              mask: int | None = None, swe_cum_mm: np.ndarray | None = None) -> int:
+              mask: int | None = None, swe_cum_mm: np.ndarray | None = None, extra_snow_cm=()) -> int:
+    """Arrays: QPF, snow (Kuchera), freezing rain, sleet, snow liquid equivalent, then one snowfall array per extra ratio method
+    (config.SNOW_METHOD_ARRAYS order, same scale as `snow`)."""
     m, ny, nx = qpf_cum_mm.shape
     mask = full_mask(m) if mask is None else mask
     parts = [quantize(qpf_cum_mm, C.QPF_MM_PER_COUNT), quantize(snow_cum_cm, C.SNOW_CM_PER_COUNT)]
@@ -93,6 +95,7 @@ def write_cum(path: Path, fhr: int, step_h: int, qpf_cum_mm: np.ndarray, snow_cu
         if swe_cum_mm is not None:
             parts.append(quantize(swe_cum_mm, C.SWE_MM_PER_COUNT))
             scales[4] = C.SWE_MM_PER_COUNT
+            parts += [quantize(a, C.SNOW_CM_PER_COUNT) for a in extra_snow_cm]
     body = b"".join(a.astype("<u2").tobytes() for a in parts)
     return _write_gz(Path(path), _header(KIND_CUM, m, ny, nx, fhr, step_h, domain, tuple(scales), len(parts), mask) + body)
 
@@ -141,6 +144,9 @@ def read_bin(path: Path) -> dict:
             out["pl_mm"] = arrs[3].astype(np.float32) * s3
         if narr >= 5:
             out["swe_mm"] = arrs[4].astype(np.float32) * s4
+        for name, idx in C.SNOW_METHOD_ARRAYS.items():
+            if narr > idx:
+                out[f"snow_{name}_cm"] = arrs[idx].astype(np.float32) * s1
     elif kind == KIND_TEMP:
         a = np.frombuffer(raw, "<u2", n, off).reshape(nmem, ny, nx)
         out["day"], out["blocks"] = fhr, step_h
