@@ -1,0 +1,15 @@
+# Mean snow-to-liquid ratio by NWS county warning area, 30-year COOP climatology (Baxter, Graves and Moore 2005, Wea. Forecasting 20, Table 2).
+# Only the Northeast rows are listed: add more rows (same columns) and run  python3 build_slr_climo.py  to widen the coverage.
+# lat/lon are the host city of the office; mean is the mean SLR, median and obs are for reference only.
+id,name,lat,lon,mean,median,obs
+BUF,Buffalo NY,42.94,-78.73,16.3,15.0,16690
+BGM,Binghamton NY,42.20,-75.98,13.0,11.7,17558
+ALY,Albany NY,42.69,-73.83,12.2,11.0,19187
+OKX,Upton NY,40.87,-72.86,10.6,10.0,4510
+BTV,Burlington VT,44.47,-73.15,13.4,12.2,16607
+GYX,Gray/Portland ME,43.89,-70.26,11.6,10.6,21222
+CAR,Caribou ME,46.87,-68.02,12.3,11.3,9502
+BOX,Boston MA,41.95,-71.13,10.7,10.0,16946
+PBZ,Pittsburgh PA,40.53,-80.22,13.6,12.0,10317
+CTP,State College PA,40.79,-77.86,12.3,10.9,11429
+PHI,Philadelphia PA,39.95,-74.82,10.6,10.0,6205

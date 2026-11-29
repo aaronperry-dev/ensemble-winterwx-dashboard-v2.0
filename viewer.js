@@ -17,11 +17,11 @@ const PROB_THRESH = { qpf: [0.01, 0.10, 0.25, 0.50, 1.00, 2.00], snow: [1, 3, 6,
 const PRODUCTS = { qpf: { name: 'QPF', key: 'q', scale: 's0', si: 'mm' }, snow: { name: 'Snowfall', key: 's', scale: 's1', si: 'cm' },
   zr: { name: 'Freezing rain', key: 'z', scale: 's2', si: 'mm' }, pl: { name: 'Sleet', key: 'p', scale: 's3', si: 'mm' } };
 /* Where a product's numbers come from and how they turn into inches.  Snowfall defaults to the Kuchera-ratio depth in the
- * file; any fixed ratio (10:1, 12:1, 13:1) is applied here to the snow liquid equivalent (array 'w'), so changing the
- * ratio needs no new data. */
+ * file; KAKQ and Cobb have their own arrays; a fixed ratio (10:1, 12:1, 13:1) or the climatological ratio map is applied here
+ * to the snow liquid equivalent (array 'w'), so changing it needs no new data (slr.js has the list). */
 function src(kind) {
   const P = PRODUCTS[kind];
-  if (kind === 'snow' && S.slr !== 'kuchera' && S.hasSwe) return { key: 'w', scale: 's4', perIn: MM_PER_IN / +S.slr };
+  if (kind === 'snow' && S.slr !== 'kuchera' && S.hasSwe) return Slr.source(S.slr, S.climo, MM_PER_IN, CM_PER_IN);
   return { key: P.key, scale: P.scale, perIn: P.si === 'cm' ? CM_PER_IN : MM_PER_IN };
 }
 const siPerIn = (kind) => src(kind).perIn;
@@ -45,6 +45,7 @@ const S = {
   src: [], all: [], off: {}, init: '', domain: null, gen: '', complete: true, products: null,
   steps: [], byFhr: new Map(), idx: 0,
   stn: false, stations: null,                                 // station-value layer on/off; New England METAR/ASOS list (stations.json)
+  slrIds: ['kuchera'], climo: null, climoRaw: null,                       // snow-ratio methods on offer; climatological ratio grid
   tdays: {}, day: '',                                       // daily MaxT / MinT: per product, the dates every pooled model has; the selected date
   product: 'qpf', period: 24, stat: 'mean', lpmmR: 4, slr: 'kuchera', hasSwe: false, opacity: 0.82,
   cur: null, token: 0, pin: null, playing: false, timer: null,
@@ -82,7 +83,7 @@ async function fetchBin(url) {
       mask: dv.getUint32(48, true) + dv.getUint32(56, true) * 4294967296 };      // members 0-31 | members 32-63; 0 = legacy file, all members
     const n = h.nmem * h.ny * h.nx;
     if (h.kind === 1) {
-      const o = { h }; ['q', 's', 'z', 'p', 'w'].slice(0, h.narr).forEach((k, i) => { o[k] = new Uint16Array(buf, 64 + 2 * n * i, n); });
+      const o = { h }; ['q', 's', 'z', 'p', 'w', 'k', 'c'].slice(0, h.narr).forEach((k, i) => { o[k] = new Uint16Array(buf, 64 + 2 * n * i, n); });
       return o;
     }
     if (h.kind === 3) return { h, t: new Uint16Array(buf, 64, n) };          // daily max / min 2 m temperature, counts of s0 deg C from s1
@@ -112,7 +113,7 @@ async function windowValues(kind, i, period, extra) {
   // Members missing from either file (or from `extra`) are left out; everything downstream works on the compacted set.
   const parts = [];
   for (const { s, a, b } of loaded) {
-    if (!a[key]) throw new Error(`${PRODUCTS[kind].name}${key === 'w' ? ' at a fixed ratio' : ''} is not in ${FAMS[s.key].label}'s files yet (the next pipeline run adds it)`);
+    if (!a[key]) throw new Error(`${PRODUCTS[kind].name}${kind === 'snow' && key !== 's' ? ` with the ${Slr.get(S.slr).short}` : ''} is not in ${FAMS[s.key].label}'s files yet (the next pipeline run adds it)`);
     const full = 2 ** a.h.nmem - 1, mk = (h) => h.mask || full;
     let mask = mk(a.h); if (b) mask = Number(BigInt(mask) & BigInt(mk(b.h))); if (extra && extra[s.key]) mask = Number(BigInt(mask) & BigInt(extra[s.key]));
     const ks = EnsStats.membersFromMask(mask, a.h.nmem);
@@ -123,11 +124,12 @@ async function windowValues(kind, i, period, extra) {
   const members = [], weights = parts.length > 1 && S.wmode === 'model' ? new Float32Array(M) : null;
   let j = 0;
   for (const p of parts) {
-    const scale = p.a.h[sc.scale], A = p.a[key], B = p.b && p.b[key], j0 = j;
+    const scale = p.a.h[sc.scale], A = p.a[key], B = p.b && p.b[key], j0 = j, R = sc.cell;      // R: ratio of each grid cell (climatology)
     p.j0 = j0;
     for (const k of p.ks) {
       const o = k * N, d = j * N;
-      if (B) for (let q = 0; q < N; q++) out[d + q] = Math.max(0, A[o + q] - B[o + q]) * scale;
+      if (R) { for (let q = 0; q < N; q++) out[d + q] = (B ? Math.max(0, A[o + q] - B[o + q]) : A[o + q]) * scale * R[q]; }
+      else if (B) for (let q = 0; q < N; q++) out[d + q] = Math.max(0, A[o + q] - B[o + q]) * scale;
       else for (let q = 0; q < N; q++) out[d + q] = A[o + q] * scale;
       members.push(S.off[p.s.key] + k);
       if (weights) weights[j] = 1 / (parts.length * p.ks.length);       // each model counts the same
@@ -363,7 +365,7 @@ const pad = (n, w = 3) => String(n).padStart(w, '0');
 
 function productName() {
   if (S.product === 'ptype') return 'Precipitation type';
-  const nm = PRODUCTS[S.product].name + (S.product === 'snow' && S.hasSwe ? (S.slr === 'kuchera' ? ' (Kuchera ratio)' : ` (${S.slr}:1)`) : '');
+  const nm = PRODUCTS[S.product].name + (S.product === 'snow' && S.hasSwe ? ` (${Slr.get(S.slr).short})` : '');
   const w = windowFor(S.idx, S.period);
   return `${w.since ? `${w.hours}-hr (since init)` : `${w.hours}-hr`} ${nm}`;
 }
@@ -677,6 +679,8 @@ function applySources(src) {
   TempDays.PRODUCTS.forEach((p) => { S.tdays[p] = TempDays.commonDays(p, src.map((s) => s.man.temps)); });
   S.products = S.products.filter((p) => !TempDays.isTemp(p) || S.tdays[p].length);
   S.hasSwe = src.every((s) => !!(s.man.scales && s.man.scales.swe_mm_per_count));
+  S.climo = Slr.alignClimo(S.climoRaw, S.domain);
+  S.slrIds = Slr.available(src.map((s) => s.man), S.climo);
   if (src.length === 1) S.steps = src[0].steps.map((st) => ({ ...st, parts: { [src[0].key]: st } }));
   else {                                          // hours every selected model has; a step spans back to the previous shared hour
     const common = src[0].steps.map((st) => st.fhr).filter((f) => src.every((s) => s.byFhr.has(f)));
@@ -699,7 +703,7 @@ function setFamily(fam, quiet) {
   S.idx = nearestIdx(fhr);
   if (!S.products.includes(S.product)) S.product = 'qpf';
   fixDay();
-  if (!S.hasSwe) S.slr = 'kuchera';
+  if (!S.slrIds.includes(S.slr)) S.slr = 'kuchera';
   FIELD_MEMO.clear(); S.cur = null;
   return true;
 }
@@ -735,7 +739,9 @@ function syncControls() {
   if (!valid.includes(S.stat)) S.stat = S.product === 'ptype' ? 'ens' : 'mean';
   $('#stat').value = S.stat;
   $('#lpmm-wrap').hidden = S.stat !== 'lpmm'; $('#lpmm-r').value = String(S.lpmmR);
-  $('#slr-wrap').hidden = !(S.product === 'snow' && S.hasSwe); $('#slr').value = S.slr;
+  $('#slr-wrap').hidden = !(S.product === 'snow' && S.hasSwe);
+  if ($('#slr').dataset.have !== S.slrIds.join()) { $('#slr').innerHTML = Slr.options(S.slrIds); $('#slr').dataset.have = S.slrIds.join(); }
+  $('#slr').value = S.slr; $('#slr-help').textContent = Slr.get(S.slr).help; $('#slr-help').hidden = !Slr.get(S.slr).help;
   document.querySelectorAll('#fam button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.fam));
   $('#wmode-wrap').hidden = S.src.length < 2; $('#wmode').value = S.wmode;
   $('#wmode-help').textContent = S.wmode === 'model' ? 'Each model carries the same total weight, however many members it has.' : 'Every member counts the same, so a model with more members counts more.';
@@ -819,8 +825,9 @@ function togglePlay() {
 async function boot() {
   map = createMap('map');
   const getJson = (u) => fetch(`${u}?t=${Date.now()}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  let [gl, gs, il, pl, lab] = await Promise.all([getJson('data/gefs/latest.json'), getJson('data/gefs/synoptic.json'), getJson('data/ifs/latest.json'),
-    getJson('data/geps/latest.json'), fetch('basemap_labels.json').then((r) => r.json())]);
+  let [gl, gs, il, pl, lab, climo] = await Promise.all([getJson('data/gefs/latest.json'), getJson('data/gefs/synoptic.json'), getJson('data/ifs/latest.json'),
+    getJson('data/geps/latest.json'), fetch('basemap_labels.json').then((r) => r.json()), getJson('slr_climo.json')]);
+  S.climoRaw = climo;
   if (!gl) { const old = await getJson('data/latest.json'); if (old) { old.legacy = true; gl = old; } }   // single-model layout written by the older workflow
   S.sets = { gefs: { latest: gl, syn: gs }, ifs: { latest: il }, geps: { latest: pl } };
   if (!loadedFams().length) throw new Error('No model data found yet \u2014 the pipeline has not published a run');
@@ -835,7 +842,7 @@ async function boot() {
   S.period = S.product === 'ptype' ? 'step' : hs.per === 'step' ? 'step' : [6, 12, 24, 48].includes(+hs.per) ? +hs.per : 24;
   if (hs.s) S.stat = hs.s === 'median' ? 'p50' : hs.s;
   if ([2, 4, 6, 8].includes(+hs.r)) S.lpmmR = +hs.r;
-  if (S.hasSwe && ['10', '12', '13'].includes(hs.slr)) S.slr = hs.slr;
+  if (S.slrIds.includes(hs.slr)) S.slr = hs.slr;
   S.stn = hs.st === '1';
   const stationsReady = loadStations();
   await new Promise((res) => (map.loaded() ? res() : map.once('load', res)));

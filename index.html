@@ -50,7 +50,8 @@
   <p id="stat-help" class="fine" hidden></p>
   <div id="slr-wrap" hidden>
     <label class="lbl" for="slr">Snow-to-liquid ratio</label>
-    <select id="slr"><option value="kuchera">Kuchera (variable, 12:1 baseline)</option><option value="13">13:1 fixed</option><option value="12">12:1 fixed</option><option value="10">10:1 fixed (reference)</option></select>
+    <select id="slr"><option value="kuchera">Kuchera (variable, 12:1 baseline)</option></select>
+    <p id="slr-help" class="fine" hidden></p>
   </div>
 
   <div class="row2">
@@ -77,7 +78,7 @@
   <details>
     <summary>Method &amp; data</summary>
     <p><b>Precip type</b> uses the Revised Bourgouin algorithm (Birk et&nbsp;al. 2021, <i>Wea. Forecasting</i>) on each member's wet-bulb profile; its four probabilities (rain, snow, freezing rain, sleet) split that member's QPF. Freezing rain is limited to a 2&nbsp;m temperature of +1&nbsp;&deg;C or colder (sleet +3&nbsp;&deg;C), the warmer cases becoming rain. For GEFS only, where the model itself says at least 90&nbsp;% of the precipitation is frozen, the freezing-rain share is also capped by its liquid fraction (100&nbsp;&minus;&nbsp;percent frozen precipitation); IFS ENS and GEPS publish no such field, so they get no cap. For accumulations the shares are averaged over each 3-hr step rather than taken at its end.</p>
-    <p><b>Snowfall</b> = 3-hr QPF &times; snow share &times; snow-to-liquid ratio, summed over the period. The default is Kuchera (warmest temperature surface&ndash;500&nbsp;mb, 12:1 baseline); the selector also offers a fixed 13:1, 12:1 or 10:1 applied to the snow liquid equivalent. Fixed ratios in the 12&ndash;13:1 range often verify better than 10:1 in the Northeast.</p>
+    <p><b>Snowfall</b> = 3-hr QPF &times; snow share &times; snow-to-liquid ratio, summed over the period. The default is Kuchera (warmest temperature surface&ndash;500&nbsp;mb, 12:1 baseline); the selector also offers <i>KAKQ</i> (the NWS Wakefield linear fit to the 850&ndash;700&nbsp;mb thickness, 3&ndash;40:1; Kuchera where 850&nbsp;mb is underground), <i>Cobb</i> (the Cobb&ndash;Waldstreicher layer ratios by temperature, averaged over the ice-saturated cloud layers by depth, 3&ndash;30:1), <i>Climatology</i> and a fixed 13:1, 12:1 or 10:1. KAKQ and Cobb are computed for every member and output step from the same model profile as the precipitation type and accumulated separately, so the ratio follows the weather of each step. This Cobb leaves out the vertical-motion weighting of the full method, because the GEFS and GEPS files carry vertical motion at 850&nbsp;mb only; treat it as Cobb-style. <i>Climatology</i> is a fixed ratio per place built from the mean ratios of 11 Northeast NWS offices in the Baxter, Graves and Moore (2005) 30-year observed climatology, smoothed over about 200&nbsp;km and fading to 13:1 elsewhere; it has no season, elevation or storm dependence. Fixed ratios in the 12&ndash;13:1 range often verify better than 10:1 in the Northeast, and no single ratio method is best in every storm, so comparing them is a quick way to see how much of the snowfall spread is the ratio.</p>
     <p><b>Freezing rain</b> and <b>sleet</b> are the liquid-equivalent part of each member's QPF that the Bourgouin probabilities assign to that type. Freezing rain is not radial ice accretion (no wind, surface or icing-efficiency adjustment); sleet is liquid, not pellet depth.</p>
     <p><b>Models.</b> GEFS (31 members, 15 pressure levels), ECMWF IFS ENS (50 perturbed members, no control, 5 levels) and ECCC GEPS (21 members, 5 levels) are all resampled to the same 0.5&deg; grid. The coarser IFS and GEPS profiles give the same dominant type as GEFS in about 97&ndash;98&nbsp;% of wet cells but produce somewhat more freezing rain, so treat their freezing-rain fields as a little high. IFS and GEPS were not verified against ASOS reports.</p>
     <p><b>Blend.</b> The blend pools the members of the models that share the same initialization time (GEFS is matched to the newest 00/12Z cycle the others have) at the forecast hours all three provide. The default weights each model equally, so one GEFS member counts 1/31 of a third, an IFS member 1/50 and a GEPS member 1/21; &ldquo;Equal by member&rdquo; instead counts every member the same. Percentiles, probabilities, means, PMM and LPMM are all weighted, and the tooltip shows each model's own value next to the blend. A model that has not finished or is on an older run is left out and noted in the panel.</p>
@@ -120,6 +121,7 @@
 <script src="basemap.js"></script>
 <script src="ensstats.js"></script>
 <script src="tempdays.js"></script>
+<script src="slr.js"></script>
 <script src="stations.js"></script>
 <script src="viewer.js"></script>
 </body>
